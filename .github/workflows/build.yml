@@ -1,0 +1,51 @@
+name: Build and release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install pyinstaller pillow numpy imageio-ffmpeg certifi
+      - run: pyinstaller --noconfirm --onefile --windowed --name KsixSlideStudio --icon build_assets/icon.ico --add-data "payload;payload" --collect-all imageio_ffmpeg --collect-data certifi launcher.py
+      - run: Compress-Archive -Path dist/KsixSlideStudio.exe -DestinationPath KsixSlideStudio-Windows.zip
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: KsixSlideStudio-Windows.zip }
+
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install pyinstaller pillow numpy imageio-ffmpeg certifi
+      - run: pyinstaller --noconfirm --onedir --windowed --name "Ksix Slide Studio" --icon build_assets/icon.png --add-data "payload:payload" --collect-all imageio_ffmpeg --collect-data certifi --osx-bundle-identifier com.cryptoksix.slidestudio launcher.py
+      - run: ditto -c -k --keepParent "dist/Ksix Slide Studio.app" KsixSlideStudio-Mac.zip
+      - uses: actions/upload-artifact@v4
+        with: { name: mac, path: KsixSlideStudio-Mac.zip }
+
+  release:
+    needs: [windows, mac]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/')
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: out }
+      - name: Make update.zip (app + templates only)
+        run: cd payload && zip -r ../update.zip app templates -x '*__pycache__*'
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" update.zip out/windows/KsixSlideStudio-Windows.zip out/mac/KsixSlideStudio-Mac.zip \
+            --title "Слайд-студія ${GITHUB_REF_NAME#v}" --notes-file RELEASE_NOTES.md
