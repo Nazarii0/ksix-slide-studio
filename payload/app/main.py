@@ -111,7 +111,7 @@ class App:
                 s['template'] = self.tpl.id
                 s.setdefault('opts', {})[self.tpl.id] = self.read_opts()
             s['slides'] = [r.get() for r in self.rows]
-            s['fmt'] = self.fmt_var.get(); s['out_dir'] = self.out_dir
+            s['fmt'] = self.fmt_var.get(); s['out_dir'] = self.out_dir; s['variants'] = self.variants
             with open(self.settings_path, 'w', encoding='utf-8') as f: json.dump(s, f, ensure_ascii=False, indent=1)
         except Exception:
             pass
@@ -168,6 +168,17 @@ class App:
         self.count_lbl = tk.Label(cnt, text='7', bg=PANEL, fg=TXT, font=('Segoe UI', 18, 'bold')); self.count_lbl.pack(side='left', expand=True)
         self.btn(cnt, '+', lambda: self.set_count(len(self.rows) + 1), width=3).pack(side='right')
 
+        self.var_frame = tk.Frame(left, bg=PANEL); self.var_frame.pack(fill='x')
+        self.label(self.var_frame, 'СКІЛЬКИ РІЗНИХ ВІДЕО (ВАРІАНТІВ)').pack(fill='x')
+        vr = tk.Frame(self.var_frame, bg=PANEL); vr.pack(fill='x', pady=(4, 2))
+        self.variants = int(self.settings.get('variants', 1))
+        self.btn(vr, '−', lambda: self.set_variants(self.variants - 1), width=3).pack(side='left')
+        self.var_lbl = tk.Label(vr, text=str(self.variants), bg=PANEL, fg=TXT, font=('Segoe UI', 18, 'bold')); self.var_lbl.pack(side='left', expand=True)
+        self.btn(vr, '+', lambda: self.set_variants(self.variants + 1), width=3).pack(side='right')
+        tk.Label(self.var_frame, text='Один сценарій → кілька відео з іншим\nкольором, розміщенням, переходами й музикою', bg=PANEL, fg=MUTED,
+                 justify='left', font=('Segoe UI', 9)).pack(fill='x', pady=(0, 8))
+        self.prev_var = 0
+
         self.opts_frame = tk.Frame(left, bg=PANEL); self.opts_frame.pack(fill='x')
         self.opt_vars = {}
 
@@ -188,6 +199,7 @@ class App:
         self.btn(nav, '◀', lambda: self.select(self.sel - 1)).pack(side='left')
         self.pos_lbl = tk.Label(nav, text='1 / 7', bg=PANEL, fg=TXT, font=('Segoe UI', 11, 'bold'), width=8); self.pos_lbl.pack(side='left')
         self.btn(nav, '▶', lambda: self.select(self.sel + 1)).pack(side='left')
+        self.var_btn = self.btn(right, 'Варіант 1', self.next_prev_var); self.var_btn.pack(pady=(8, 0))
         self.dur_lbl = tk.Label(right, text='', bg=PANEL, fg=MUTED); self.dur_lbl.pack(pady=(10, 0))
         tk.Label(right, text='Слово в *зірочках* стане\nчервоною плашкою', bg=PANEL, fg=MUTED, justify='center').pack(pady=(10, 0))
 
@@ -237,6 +249,9 @@ class App:
         name = self.tpl_var.get()
         self.tpl = next(t for t in self.templates if t.name == name)
         self.tpl_desc.configure(text=self.tpl.meta.get('description', ''))
+        if self.max_variants() > 1: self.var_frame.pack(fill='x', before=self.opts_frame)
+        else: self.var_frame.pack_forget()
+        self.set_variants(self.variants); self.update_var_btn()
         for w in self.opts_frame.winfo_children(): w.destroy()
         self.opt_vars = {}
         saved = self.settings.get('opts', {}).get(self.tpl.id, {})
@@ -276,6 +291,27 @@ class App:
         lo, hi = self.tpl.slide_limits()
         slides = (slides + [{'head': '', 'text': ''}] * lo)[:max(lo, min(hi, len(slides)))]
         self.build_rows(slides)
+
+    def max_variants(self):
+        return int(self.tpl.meta.get('variants', 1)) if self.tpl else 1
+
+    def set_variants(self, n):
+        self.variants = max(1, min(self.max_variants(), n)); self.var_lbl.configure(text=str(self.variants))
+        if self.prev_var >= self.variants:
+            self.prev_var = 0; self.update_var_btn(); self.schedule_preview(50)
+
+    def variant_name(self, k):
+        names = getattr(self.tpl.mod, 'VARIANTS', None)
+        return names[k]['name'] if names and k < len(names) else str(k + 1)
+
+    def update_var_btn(self):
+        if self.max_variants() <= 1 or self.variants <= 1:
+            self.var_btn.configure(text=f'Варіант 1 з 1')
+        else:
+            self.var_btn.configure(text=f'Варіант {self.prev_var + 1} з {self.variants}: {self.variant_name(self.prev_var)}  ▸')
+
+    def next_prev_var(self):
+        self.prev_var = (self.prev_var + 1) % max(1, self.variants); self.update_var_btn(); self.schedule_preview(50)
 
     def read_opts(self):
         out = {}
@@ -344,7 +380,7 @@ class App:
         self.preview_job = None
         if not self.tpl or not self.rows: return
         self.preview_token += 1; tok = self.preview_token
-        tpl, slides, opts, i = self.tpl, self.slides(), self.read_opts(), self.sel
+        tpl, slides, opts, i = self.tpl, self.slides(), dict(self.read_opts(), variant=self.prev_var), self.sel
         def work():
             try:
                 im = tpl.mod.render_slide(tpl.ctx, slides, i, opts).resize((PREV_W, PREV_H), Image.LANCZOS)
@@ -391,26 +427,29 @@ class App:
         os.makedirs(self.out_dir, exist_ok=True)
         self.busy = True; self.cancel_flag = False
         self.make_btn.configure(text='Скасувати', bg='#555')
-        out_dir = self.out_dir
+        out_dir = self.out_dir; nvar = self.variants if self.max_variants() > 1 else 1
         def prog(p, text): self.q.put(('progress', p, text))
         def work():
             try:
                 results = []
-                if fmt in ('png', 'both'):
-                    prog(0.02, 'Малюю PNG-слайди…')
-                    pdir = os.path.join(out_dir, base + '_слайди'); os.makedirs(pdir, exist_ok=True)
-                    if hasattr(tpl.mod, 'render_all_slides'):
-                        ims = tpl.mod.render_all_slides(tpl.ctx, slides, opts)
-                    else:
-                        ims = [tpl.mod.render_slide(tpl.ctx, slides, i, opts) for i in range(len(slides))]
-                    for i, im in enumerate(ims): im.save(os.path.join(pdir, f'slide_{i + 1}.png'))
-                    results.append(pdir)
-                if fmt in ('video', 'both'):
-                    path = os.path.join(out_dir, base + '.mp4')
-                    tpl.mod.render_video(tpl.ctx, slides, opts, path,
-                                         progress=lambda p: prog(p, f'Створюю відео… {int(p * 100)}%'),
-                                         cancel=lambda: self.cancel_flag)
-                    results.append(path)
+                for vi in range(nvar):
+                    o = dict(opts, variant=vi); nm = base + (f'_v{vi + 1}' if nvar > 1 else '')
+                    tag = f' (відео {vi + 1} з {nvar})' if nvar > 1 else ''
+                    if fmt in ('png', 'both'):
+                        prog(vi / nvar, 'Малюю PNG-слайди…' + tag)
+                        pdir = os.path.join(out_dir, nm + '_слайди'); os.makedirs(pdir, exist_ok=True)
+                        if hasattr(tpl.mod, 'render_all_slides'):
+                            ims = tpl.mod.render_all_slides(tpl.ctx, slides, o)
+                        else:
+                            ims = [tpl.mod.render_slide(tpl.ctx, slides, i, o) for i in range(len(slides))]
+                        for i, im in enumerate(ims): im.save(os.path.join(pdir, f'slide_{i + 1}.png'))
+                        results.append(pdir)
+                    if fmt in ('video', 'both'):
+                        path = os.path.join(out_dir, nm + '.mp4')
+                        tpl.mod.render_video(tpl.ctx, slides, o, path,
+                                             progress=lambda p, vi=vi: prog((vi + p) / nvar, f'Створюю відео… {int(p * 100)}%' + tag),
+                                             cancel=lambda: self.cancel_flag)
+                        results.append(path)
                 self.q.put(('done', True, results))
             except InterruptedError:
                 self.q.put(('done', False, 'Скасовано'))
@@ -422,8 +461,8 @@ class App:
         self.busy = False; self.make_btn.configure(text='Створити', bg=RED)
         if ok:
             self.pbar['value'] = 1.0
-            self.status.configure(text='Готово! ' + ' + '.join(os.path.basename(p) for p in res), fg='#8be28b')
-            open_path(res[-1] if res[-1].endswith('.mp4') else res[0]) if messagebox.askyesno('Готово', 'Готово! Відкрити результат?') else None
+            self.status.configure(text=f'Готово! Файлів: {len(res)}  ·  ' + os.path.basename(res[-1]), fg='#8be28b')
+            if messagebox.askyesno('Готово', 'Готово! Відкрити папку з результатом?'): open_path(self.out_dir)
         else:
             self.pbar['value'] = 0
             self.status.configure(text=res if res == 'Скасовано' else 'Помилка', fg=MUTED if res == 'Скасовано' else '#ff8a90')

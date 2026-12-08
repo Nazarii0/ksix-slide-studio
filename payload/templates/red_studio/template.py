@@ -68,13 +68,34 @@ def character(logo, mouth=1):
     return im.resize((Wc, Hc), Image.LANCZOS)
 
 
+# Варіанти: той самий сценарій, але інший колір, розміщення, перехід, темп і музика,
+# щоб TikTok бачив різні відео. Варіант 0 = оригінальна «Червона студія».
+VARIANTS = [
+    dict(name='Червоний', acc=(232, 30, 40), top=(60, 4, 10), bot=(22, 2, 6), glow=(230, 40, 50), line=(255, 60, 70), hz=(255, 90, 90), hzl=(255, 140, 140), fl=(14, 1, 4),
+         chx=300, dy=0, tr='swipe', tempo=1.0, bpm=100, key=1.0, seed=7, pill=18, floor=0.5),
+    dict(name='Синій', acc=(30, 110, 245), top=(6, 16, 64), bot=(2, 5, 24), glow=(40, 100, 235), line=(70, 140, 255), hz=(90, 150, 255), hzl=(160, 200, 255), fl=(1, 3, 16),
+         chx=560, dy=50, tr='zoom', tempo=0.92, bpm=112, key=1.122, seed=11, pill=8, floor=0.8),
+    dict(name='Фіолетовий', acc=(150, 50, 235), top=(42, 6, 66), bot=(14, 2, 26), glow=(150, 60, 235), line=(180, 100, 255), hz=(190, 120, 255), hzl=(220, 180, 255), fl=(8, 1, 16),
+         chx=40, dy=-30, tr='up', tempo=1.08, bpm=92, key=0.891, seed=23, pill=30, floor=0.35),
+    dict(name='Бірюзовий', acc=(0, 165, 155), top=(2, 44, 48), bot=(1, 14, 18), glow=(0, 170, 165), line=(40, 220, 210), hz=(80, 230, 220), hzl=(160, 250, 240), fl=(0, 8, 10),
+         chx=300, dy=60, tr='zoom', tempo=0.96, bpm=104, key=1.335, seed=31, pill=12, floor=0.65),
+    dict(name='Помаранчевий', acc=(240, 105, 15), top=(66, 26, 4), bot=(24, 8, 2), glow=(240, 110, 30), line=(255, 140, 60), hz=(255, 160, 90), hzl=(255, 200, 150), fl=(14, 5, 1),
+         chx=560, dy=-20, tr='up', tempo=1.04, bpm=96, key=0.944, seed=41, pill=24, floor=0.45),
+]
+
+
+def V(opts):
+    return VARIANTS[int(opts.get('variant', 0) or 0) % len(VARIANTS)]
+
+
 _CACHE = {}
 
 
-def _heavy(ctx):
-    if 'h' not in _CACHE:
-        _CACHE['h'] = Studio.build_heavy(ctx)
-    return _CACHE['h']
+def _heavy(ctx, v):
+    k = v['name']
+    if k not in _CACHE:
+        _CACHE[k] = Studio.build_heavy(ctx, v)
+    return _CACHE[k]
 
 
 class Studio:
@@ -84,7 +105,8 @@ class Studio:
         self.ctx, self.slides, self.o = ctx, slides, opts
         self.N = len(slides)
         self.F = lambda s: ctx.font('Inter-Black.otf', s)
-        hv = _heavy(ctx)
+        self.v = v = V(opts); self.acc = v['acc']; self.dy = v['dy']
+        hv = _heavy(ctx, v)
         self.logo, self.bg = hv['logo'], hv['bg']
         self.stars_ = hv['stars']
         self.char = hv['char'] if opts.get('character', True) else None
@@ -92,14 +114,15 @@ class Studio:
         self._cards = {}
 
     @staticmethod
-    def build_heavy(ctx):
+    def build_heavy(ctx, v):
         raw = Image.open(ctx.asset('logo.png')).convert('RGBA')
         logo = Studio.ring_logo(raw, 240)
-        bg = vgrad((60, 4, 10), (22, 2, 6))
-        gl = blank(); ImageDraw.Draw(gl).ellipse((160, 150, 920, 1300), fill=(230, 40, 50, 170)); bg.alpha_composite(gl.filter(ImageFilter.GaussianBlur(160)))
-        hz = blank(); ImageDraw.Draw(hz).rectangle((0, HOR - 40, W, HOR + 40), fill=(255, 90, 90, 90)); bg.alpha_composite(hz.filter(ImageFilter.GaussianBlur(30)))
-        fl = blank(); ImageDraw.Draw(fl).rectangle((0, HOR, W, H), fill=(14, 1, 4, 200)); bg.alpha_composite(fl)
-        r = random.Random(7)
+        bg = vgrad(v['top'], v['bot'])
+        gx = {300: 0, 560: 160, 40: -160}.get(v['chx'], 0)
+        gl = blank(); ImageDraw.Draw(gl).ellipse((160 + gx, 150, 920 + gx, 1300), fill=v['glow'] + (170,)); bg.alpha_composite(gl.filter(ImageFilter.GaussianBlur(160)))
+        hz = blank(); ImageDraw.Draw(hz).rectangle((0, HOR - 40, W, HOR + 40), fill=v['hz'] + (90,)); bg.alpha_composite(hz.filter(ImageFilter.GaussianBlur(30)))
+        fl = blank(); ImageDraw.Draw(fl).rectangle((0, HOR, W, H), fill=v['fl'] + (200,)); bg.alpha_composite(fl)
+        r = random.Random(v['seed'])
         stars = [(r.randint(0, W), r.randint(0, 760), r.choice([2, 2, 3, 4]), r.uniform(0, 6.28)) for _ in range(110)]
         char = [character(logo, m).resize((480, 512), Image.LANCZOS) for m in (0, 1, 2, 3)]
         return {'logo': logo, 'bg': bg, 'stars': stars, 'char': char}
@@ -125,12 +148,12 @@ class Studio:
     def floor(self, c, t):
         l = blank(); g = ImageDraw.Draw(l); vx = 540
         for i in range(-40, 41):
-            g.line((vx + i * 9, HOR, vx + i * 140, H), fill=(255, 60, 70, 120), width=2)
-        ph = (t * 0.5) % 1
+            g.line((vx + i * 9, HOR, vx + i * 140, H), fill=self.v['line'] + (120,), width=2)
+        ph = (t * self.v['floor']) % 1
         for k in range(26):
             z = k + ph; y = HOR + (H - HOR) * ((1.16 ** z - 1) / (1.16 ** 25 - 1))
-            g.line((0, y, W, y), fill=(255, 60, 70, int(50 + 110 * (y - HOR) / (H - HOR))), width=2)
-        g.line((0, HOR, W, HOR), fill=(255, 140, 140, 200), width=3)
+            g.line((0, y, W, y), fill=self.v['line'] + (int(50 + 110 * (y - HOR) / (H - HOR)),), width=2)
+        g.line((0, HOR, W, HOR), fill=self.v['hzl'] + (200,), width=3)
         c.alpha_composite(l)
 
     def stars(self, c, t):
@@ -177,7 +200,7 @@ class Studio:
                     while j < len(L) and L[j][1]:
                         ww += L[j][2] + (sp if j > i else 0); j += 1
                     ww -= 24 * (j - i - 1)
-                    g.rounded_rectangle((x - 2, y - fs * 0.66, x + ww + 2, y + fs * 0.62), 18, fill=RED)
+                    g.rounded_rectangle((x - 2, y - fs * 0.66, x + ww + 2, y + fs * 0.62), self.v['pill'], fill=self.acc)
                     xx = x + 12
                     for k in range(i, j):
                         g.text((xx, y), L[k][0], font=f, fill='white', anchor='lm'); xx += L[k][2] - 24 + sp
@@ -200,7 +223,8 @@ class Studio:
             return self._cards[i]
         s = self.slides[i]; head, text = (s.get('head') or '').strip(), (s.get('text') or '').strip()
         last = self.is_pinned_final(i)
-        cy0 = 640; cy1 = 1450 if last else 1360
+        RED = self.acc
+        cy0 = 640 + self.dy; cy1 = (1450 if last else 1360) + self.dy
         l = blank()
         sh = blank(); ImageDraw.Draw(sh).rounded_rectangle((CX0 + 8, cy0 + 16, CX1 + 8, cy1 + 16), 44, fill=(0, 0, 0, 150)); l.alpha_composite(sh.filter(ImageFilter.GaussianBlur(14)))
         gw = blank(); ImageDraw.Draw(gw).rounded_rectangle((CX0 - 6, cy0 - 6, CX1 + 6, cy1 + 6), 48, outline=RED + (230,), width=18); l.alpha_composite(gw.filter(ImageFilter.GaussianBlur(18)))
@@ -252,29 +276,30 @@ class Studio:
         l = blank(); g = ImageDraw.Draw(l)
         if i < self.N - 1:
             sz = 54; n = 3; span = sz * 1.1 * (n - 1) + sz * 0.8
-            self.chevrons(g, 540 - span / 2, 1450, t, (255, 255, 255), n=n, s=sz)
+            self.chevrons(g, 540 - span / 2, 1450 + self.dy, t, (255, 255, 255), n=n, s=sz)
         elif self.is_pinned_final(i):
             txt = (self.o.get('final_hint') or '').strip()
             if txt:
-                y = 1530; fs = 44
+                y = 1530 + self.dy; fs = 44
                 while fs > 26 and g.textlength(txt, font=self.F(fs)) > W - 160: fs -= 2
                 f = self.F(fs); tw = g.textlength(txt, font=f)
                 g.rounded_rectangle((540 - tw / 2 - 36, y - 42, 540 + tw / 2 + 36, y + 42), 42, fill=(255, 255, 255))
-                g.text((540, y + 2), txt, font=f, fill=RED, anchor='mm')
+                g.text((540, y + 2), txt, font=f, fill=self.acc, anchor='mm')
         return l
 
     def peek(self, i):
         l = blank()
         if i < self.N - 1:
             g = ImageDraw.Draw(l)
-            g.rounded_rectangle((1030, 700, 1200, 1300), 40, fill=(255, 255, 255, 150))
-            g.rounded_rectangle((1030, 700, 1200, 790), 40, fill=RED + (170,))
+            d = self.dy
+            g.rounded_rectangle((1030, 700 + d, 1200, 1300 + d), 40, fill=(255, 255, 255, 150))
+            g.rounded_rectangle((1030, 700 + d, 1200, 790 + d), 40, fill=self.acc + (170,))
         return l
 
     def base(self, t, mouth=0, dy=0):
         c = self.bg.copy(); self.stars(c, t); self.floor(c, t)
         if self.char:
-            c.alpha_composite(self.char[mouth], (CHX, int(CHY + dy)))
+            c.alpha_composite(self.char[mouth], (self.v['chx'], int(CHY + self.dy + dy)))
         return c
 
     def still(self, i):
@@ -301,13 +326,13 @@ def ease(p):
     p = max(0, min(1, p)); return 1 - (1 - p) ** 3
 
 
-def make_music(T, volume, starts):
+def make_music(T, volume, starts, bpm=100, key=1.0):
     import numpy as np
     SR = 44100; n = int(T * SR) + SR; a = np.zeros(n)
-    beat = 60 / 100; tt = np.arange(int(0.25 * SR)) / SR
+    beat = 60 / bpm; tt = np.arange(int(0.25 * SR)) / SR
     kick = np.sin(2 * np.pi * (55 + 90 * np.exp(-tt * 30)) * tt) * np.exp(-tt * 9)
     hat = np.random.RandomState(1).randn(int(0.05 * SR)) * np.exp(-np.arange(int(0.05 * SR)) / SR * 90)
-    chords = [[220, 277, 330], [196, 247, 294], [175, 220, 262], [196, 247, 294]]
+    chords = [[f * key for f in c] for c in ([220, 277, 330], [196, 247, 294], [175, 220, 262], [196, 247, 294])]
     b = 0; t0 = 0
     while t0 < T:
         i = int(t0 * SR)
@@ -330,14 +355,15 @@ def make_music(T, volume, starts):
 
 def render_video(ctx, slides, opts, out_path, progress=None, cancel=None):
     st = Studio(ctx, slides, opts); N = st.N; FPS = 30
-    sec = float(opts.get('seconds', 2.8))
+    v = st.v
+    sec = float(opts.get('seconds', 2.8)) * v['tempo']
     DUR = [sec] * (N - 1) + [sec + 1.4]; TR = 0.4
     starts = [sum(DUR[:k]) for k in range(N)]; T = sum(DUR)
     cards = [st.card(i) for i in range(N)]; peeks = [st.peek(i) for i in range(N)]
     wav = None
     if opts.get('music', True):
         wav = os.path.join(ctx.tmp, 'music.wav')
-        ctx.write_wav(wav, make_music(T, float(opts.get('music_volume', 100)) / 100.0, starts))
+        ctx.write_wav(wav, make_music(T, float(opts.get('music_volume', 100)) / 100.0, starts, v['bpm'], v['key']))
     vw = ctx.VideoWriter(out_path, FPS, wav)
     total = int(T * FPS)
     try:
@@ -348,15 +374,21 @@ def render_video(ctx, slides, opts, out_path, progress=None, cancel=None):
             e = backout(min(1, t / 0.45))
             mouth = [0, 1, 2, 1][int(t * 5) % 4] if (lt % 1.4) < 0.8 else 0
             c = st.base(t, mouth, (1 - e) * 400 + math.sin(t * 4) * 4)
-            p = ease(lt / TR)
+            p = ease(lt / TR); mode = v['tr']
             if i > 0 and lt < TR:
-                c.alpha_composite(cards[i - 1], (int(-W * p), 0))
-            dx = int(W * (1 - p)) if i > 0 else 0
-            if i == 0:
-                sc = backout(lt / 0.5); cc = cards[0]; bb = cc.getbbox(); cr = cc.crop(bb); s_ = max(0.02, sc)
+                if mode == 'up':
+                    c.alpha_composite(cards[i - 1], (0, int(-H * p)))
+                else:
+                    c.alpha_composite(cards[i - 1], (int(-W * p), 0))
+            if i == 0 or (mode == 'zoom' and lt < 0.5):
+                sc = backout(lt / 0.5) if i == 0 else 0.6 + 0.4 * backout(lt / 0.5)
+                cc = cards[i]; bb = cc.getbbox(); cr = cc.crop(bb); s_ = max(0.02, sc)
                 tr = cr.resize((max(1, int(cr.width * s_)), max(1, int(cr.height * s_))), Image.BILINEAR)
                 c.alpha_composite(tr, (int((bb[0] + bb[2]) / 2 - tr.width / 2), int((bb[1] + bb[3]) / 2 - tr.height / 2)))
+            elif mode == 'up':
+                dyy = int(H * (1 - p)); c.alpha_composite(peeks[i], (0, dyy)); c.alpha_composite(cards[i], (0, dyy))
             else:
+                dx = int(W * (1 - p)) if mode == 'swipe' else 0
                 c.alpha_composite(peeks[i], (dx, 0)); c.alpha_composite(cards[i], (dx, 0))
             if lt > TR * 0.8:
                 hl = st.hint(i, t)
