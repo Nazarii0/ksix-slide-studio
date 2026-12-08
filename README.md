@@ -10,7 +10,7 @@
 ## Випуск оновлення
 1. Змінити код / шаблон, підняти версію в `payload/app/version.json`.
 2. Оновити `RELEASE_NOTES.md`.
-3. `git tag vX.Y.Z && git push --tags` — GitHub збере Windows/Mac і `update.zip`.
+3. Запушити в `main` — GitHub сам збере Windows/Mac, `update.zip` і створить реліз `vX.Y.Z`.
 4. Якщо змінився `launcher.py` (нові бібліотеки), підняти `ENGINE_VERSION` і `min_engine` — тоді користувач завантажить нову програму.
 
 Шрифт Inter — SIL Open Font License.

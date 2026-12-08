@@ -2,7 +2,8 @@ name: Build and release
 
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+    paths: ['payload/app/version.json', 'launcher.py', '.github/workflows/build.yml']
   workflow_dispatch:
 
 permissions:
@@ -36,16 +37,20 @@ jobs:
   release:
     needs: [windows, mac]
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/')
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { path: out }
       - name: Make update.zip (app + templates only)
         run: cd payload && zip -r ../update.zip app templates -x '*__pycache__*'
-      - name: Publish release
+      - name: Publish release (version from payload/app/version.json)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" update.zip out/windows/KsixSlideStudio-Windows.zip out/mac/KsixSlideStudio-Mac.zip \
-            --title "Слайд-студія ${GITHUB_REF_NAME#v}" --notes-file RELEASE_NOTES.md
+          V=$(python3 -c "import json;print(json.load(open('payload/app/version.json'))['version'])")
+          if gh release view "v$V" >/dev/null 2>&1; then
+            gh release upload "v$V" update.zip out/windows/KsixSlideStudio-Windows.zip out/mac/KsixSlideStudio-Mac.zip --clobber
+          else
+            gh release create "v$V" update.zip out/windows/KsixSlideStudio-Windows.zip out/mac/KsixSlideStudio-Mac.zip \
+              --target "$GITHUB_SHA" --title "Слайд-студія $V" --notes-file RELEASE_NOTES.md
+          fi
