@@ -42,6 +42,71 @@ def safe_name(s):
     return (s or 'video')[:60]
 
 
+# ---------- копіювання / вставка ----------
+# Tk не розуміє Ctrl+C/V, коли увімкнена українська чи російська розкладка,
+# тому розпізнаємо клавішу за фізичною кнопкою і за кириличною літерою на ній.
+_KEYS = {
+    'c': '<<Copy>>', 'v': '<<Paste>>', 'x': '<<Cut>>', 'a': 'all', 'z': '<<Undo>>',
+    'Cyrillic_es': '<<Copy>>', 'Cyrillic_em': '<<Paste>>', 'Cyrillic_che': '<<Cut>>', 'Cyrillic_ef': 'all', 'Cyrillic_ya': '<<Undo>>',
+}
+_WIN_CODES = {67: '<<Copy>>', 86: '<<Paste>>', 88: '<<Cut>>', 65: 'all', 90: '<<Undo>>'}
+_MAC_CODES = {8: '<<Copy>>', 9: '<<Paste>>', 7: '<<Cut>>', 0: 'all', 6: '<<Undo>>'}
+
+
+def _select_all(w):
+    if isinstance(w, tk.Text):
+        w.tag_add('sel', '1.0', 'end-1c'); w.mark_set('insert', 'end-1c'); w.see('insert')
+    else:
+        w.select_range(0, 'end'); w.icursor('end')
+
+
+def _clip_action(e):
+    w = e.widget
+    if not isinstance(w, (tk.Entry, tk.Text)):
+        return None
+    act = _KEYS.get(e.keysym) or _KEYS.get(e.keysym.lower() if len(e.keysym) == 1 else '')
+    if act is None:
+        if sys.platform == 'win32': act = _WIN_CODES.get(e.keycode)
+        elif sys.platform == 'darwin': act = _MAC_CODES.get((e.keycode >> 24) & 0xFF) or _MAC_CODES.get(e.keycode)
+    if act is None:
+        return None
+    if act == 'all':
+        _select_all(w)
+    elif act == '<<Undo>>':
+        if isinstance(w, tk.Text):
+            try: w.edit_undo()
+            except tk.TclError: pass
+    else:
+        w.event_generate(act)
+    return 'break'
+
+
+def install_clipboard(root):
+    mod = 'Command' if sys.platform == 'darwin' else 'Control'
+    for cls in ('Entry', 'Text'):
+        root.bind_class(cls, f'<{mod}-KeyPress>', _clip_action, add='+')
+        if sys.platform == 'darwin':  # на Mac також Ctrl
+            root.bind_class(cls, '<Control-KeyPress>', _clip_action, add='+')
+        btn = '<Button-2>' if sys.platform == 'darwin' else '<Button-3>'
+        root.bind_class(cls, btn, _context_menu, add='+')
+        if sys.platform == 'darwin':
+            root.bind_class(cls, '<Control-Button-1>', _context_menu, add='+')
+
+
+def _context_menu(e):
+    w = e.widget
+    w.focus_set()
+    m = tk.Menu(w, tearoff=0, bg='#22242a', fg='#f2f2f4', activebackground='#e81e28', activeforeground='white')
+    m.add_command(label='Вирізати', command=lambda: w.event_generate('<<Cut>>'))
+    m.add_command(label='Копіювати', command=lambda: w.event_generate('<<Copy>>'))
+    m.add_command(label='Вставити', command=lambda: w.event_generate('<<Paste>>'))
+    m.add_separator()
+    m.add_command(label='Виділити все', command=lambda: _select_all(w))
+    try: m.tk_popup(e.x_root, e.y_root)
+    finally: m.grab_release()
+    return 'break'
+
+
 class SlideRow:
     def __init__(self, app, parent, idx):
         self.app = app; self.idx = idx
@@ -53,7 +118,7 @@ class SlideRow:
         self.head.grid(row=0, column=1, sticky='w', ipady=4)
         self.tag = tk.Label(self.frame, text='', bg=CARD, fg=MUTED, font=('Segoe UI', 9))
         self.tag.grid(row=0, column=2, sticky='e')
-        self.text = tk.Text(self.frame, height=2, bg=FIELD, fg=TXT, insertbackground=TXT, relief='flat', wrap='word',
+        self.text = tk.Text(self.frame, height=2, undo=True, bg=FIELD, fg=TXT, insertbackground=TXT, relief='flat', wrap='word',
                             font=('Segoe UI', 11), highlightthickness=1, highlightbackground=LINE, highlightcolor=RED, padx=8, pady=6)
         self.text.grid(row=1, column=1, columnspan=2, sticky='we', pady=(6, 0))
         self.frame.columnconfigure(1, weight=1)
@@ -483,7 +548,7 @@ class App:
         w = tk.Toplevel(self.root); w.title('Вставити сценарій'); w.configure(bg=PANEL); w.geometry('720x520'); w.transient(self.root)
         tk.Label(w, text='Встав сценарій: один рядок = один слайд.\nМожна так: «КРОК 1 | текст» або «КРОК 1: текст». Слово в *зірочках* підсвітиться.',
                  bg=PANEL, fg=TXT, justify='left').pack(anchor='w', padx=14, pady=10)
-        t = tk.Text(w, bg=FIELD, fg=TXT, insertbackground=TXT, font=('Segoe UI', 11), wrap='word', relief='flat', padx=8, pady=8)
+        t = tk.Text(w, undo=True, bg=FIELD, fg=TXT, insertbackground=TXT, font=('Segoe UI', 11), wrap='word', relief='flat', padx=8, pady=8)
         t.pack(fill='both', expand=True, padx=14)
         try: t.insert('1.0', self.root.clipboard_get())
         except Exception: pass
@@ -560,6 +625,7 @@ class App:
 
 def run(data_dir, engine_version=1):
     root = tk.Tk()
+    install_clipboard(root)
     try:
         ico = os.path.join(APP_DIR, 'icon.png')
         if os.path.exists(ico):
